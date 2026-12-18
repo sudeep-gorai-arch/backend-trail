@@ -138,7 +138,7 @@ app.get(
 
       success: true,
 
-      message: "VividWalls API",
+      message: "FlexiWalls API",
 
       health: "/api/health",
 

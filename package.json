@@ -1,7 +1,7 @@
 {
-  "name": "vivid-walls-backend",
+  "name": "flexiwalls-backend",
   "version": "1.0.0",
-  "description": "Backend API for the VividWalls / WallpaperX mobile app (Express + Prisma + PostgreSQL).",
+  "description": "Backend API for the FlexiWalls mobile app and website (Express + Prisma + PostgreSQL).",
   "main": "dist/src/server.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",
@@ -64,12 +64,12 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/shubhamDey23/vivid-walls-backend.git"
+    "url": "git+https://github.com/sudeep-gorai-arch/backend-trail.git"
   },
   "author": "",
   "type": "commonjs",
   "bugs": {
-    "url": "https://github.com/shubhamDey23/vivid-walls-backend/issues"
+    "url": "https://github.com/sudeep-gorai-arch/backend-trail/issues"
   },
-  "homepage": "https://github.com/shubhamDey23/vivid-walls-backend#readme"
+  "homepage": "https://github.com/sudeep-gorai-arch/backend-trail#readme"
 }

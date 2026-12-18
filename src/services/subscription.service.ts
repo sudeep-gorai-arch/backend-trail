@@ -20,13 +20,10 @@ import { ApiError } from '../utils/ApiError';
 
 import { verifyRazorpaySignature } from '../utils/razorpay';
 
-type SubscriptionPlanCode = 'FREE' | PaidSubscriptionPlan;
+type RecordedPlan = PaidSubscriptionPlan | 'QUARTERLY';
+type SubscriptionPlanCode = 'FREE' | RecordedPlan;
 
-const PAID_PLANS: PaidSubscriptionPlan[] = [
-  'MONTHLY',
-  'YEARLY',
-  'LIFETIME',
-];
+const PAID_PLANS = Object.values(SUBSCRIPTION_PLANS).map(({ plan }) => plan);
 
 const toJsonSafe = (value: unknown) => JSON.parse(JSON.stringify(value));
 
@@ -47,27 +44,18 @@ const assertPaidPlan = (plan: string): PaidSubscriptionPlan => {
 };
 
 const getEndDate = (
-  plan: PaidSubscriptionPlan,
+  plan: RecordedPlan,
   fromDate = new Date(),
 ) => {
   const end = new Date(fromDate);
 
-  switch (plan) {
-    case 'MONTHLY':
-      end.setMonth(end.getMonth() + 1);
-      break;
-
-    case 'YEARLY':
-      end.setFullYear(end.getFullYear() + 1);
-      break;
-
-    case 'LIFETIME':
-      end.setFullYear(end.getFullYear() + 100);
-      break;
-
-    default:
-      end.setMonth(end.getMonth() + 1);
-  }
+  // Anchor to the last valid day when the destination month is shorter.
+  const months = { MONTHLY: 1, QUARTERLY: 3, YEARLY: 12, LIFETIME: 1200 };
+  const day = end.getUTCDate();
+  end.setUTCMonth(end.getUTCMonth() + months[plan], 1);
+  const lastDay = new Date(end);
+  lastDay.setUTCMonth(lastDay.getUTCMonth() + 1, 0);
+  end.setUTCDate(Math.min(day, lastDay.getUTCDate()));
 
   return end;
 };
@@ -194,6 +182,20 @@ export const subscriptionService = {
     const paidPlan = assertPaidPlan(plan);
     const selectedPlan = getSubscriptionPlan(paidPlan);
 
+    // A one-time web purchase cannot cancel a Play renewal or extend lifetime access.
+    const existing = await prisma.subscription.findFirst({
+      where: {
+        userId, active: true, status: PaymentStatus.PAID, endDate: { gt: new Date() },
+        OR: [{ platform: SubscriptionPlatform.GOOGLE }, { plan: 'LIFETIME' }],
+      },
+      select: { plan: true },
+    });
+    if (existing) {
+      throw ApiError.conflict(existing.plan === 'LIFETIME'
+        ? 'Lifetime Premium is already active.'
+        : 'Manage your active subscription in Google Play.');
+    }
+
     const amountInPaise = Math.round(selectedPlan.amount * 100);
 
     const receipt = `SUB${Date.now().toString().slice(-8)}${randomUUID()
@@ -246,9 +248,8 @@ export const subscriptionService = {
       razorpay_signature: string;
     },
   ) {
-    const paidPlan = assertPaidPlan(input.plan);
-    const selectedPlan = getSubscriptionPlan(paidPlan);
-
+    // Retired plans are accepted only for an existing, matching order below.
+    const paidPlan = input.plan === 'QUARTERLY' ? input.plan : assertPaidPlan(input.plan);
     const paymentRecord = await prisma.payment.findUnique({
       where: {
         orderId: input.razorpay_order_id,
@@ -261,6 +262,11 @@ export const subscriptionService = {
 
     if (paymentRecord.userId !== userId) {
       throw ApiError.badRequest('Invalid payment owner.');
+    }
+
+    if (paymentRecord.platform !== SubscriptionPlatform.RAZORPAY ||
+        toRecord(paymentRecord.notes).plan !== paidPlan) {
+      throw ApiError.badRequest('Payment plan or platform mismatch.');
     }
 
     // Repeated verification of an already-paid order must never create
@@ -316,12 +322,12 @@ export const subscriptionService = {
 
     if (
       Number((razorpayPayment as any).amount) !==
-      selectedPlan.amount * 100
+      Math.round(Number(paymentRecord.amount) * 100)
     ) {
       throw ApiError.badRequest('Payment amount mismatch.');
     }
 
-    if (String((razorpayPayment as any).currency) !== selectedPlan.currency) {
+    if (String((razorpayPayment as any).currency) !== paymentRecord.currency) {
       throw ApiError.badRequest('Invalid payment currency.');
     }
 
