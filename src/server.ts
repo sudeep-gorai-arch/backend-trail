@@ -9,7 +9,7 @@ const server = app.listen(
   () => {
 
     console.log(
-      `🚀 VividWalls API running on http://0.0.0.0:${env.PORT} [${env.NODE_ENV}]`
+      `🚀 FlexiWalls API running on http://0.0.0.0:${env.PORT} [${env.NODE_ENV}]`
     );
 
   }

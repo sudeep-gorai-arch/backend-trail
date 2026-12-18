@@ -1,6 +1,5 @@
 import "dotenv/config";
 
-import bcrypt from "bcryptjs";
 
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -14,9 +13,9 @@ const prisma = new PrismaClient({
 });
 
 async function main() {
-  console.log("🌱 Starting safe user and role seed...");
+  console.log("🌱 Seeding FlexiWalls roles...");
 
-  const adminRole = await prisma.role.upsert({
+  await prisma.role.upsert({
     where: { name: "ADMIN" },
     update: {
       description: "System Administrator",
@@ -27,7 +26,7 @@ async function main() {
     },
   });
 
-  const userRole = await prisma.role.upsert({
+  await prisma.role.upsert({
     where: { name: "USER" },
     update: {
       description: "Application User",
@@ -38,50 +37,7 @@ async function main() {
     },
   });
 
-  const adminPasswordHash = await bcrypt.hash("Admin123", 10);
-  const demoPasswordHash = await bcrypt.hash("Password123", 10);
-
-  await prisma.user.upsert({
-    where: { email: "admin@vividwalls.com" },
-    update: {
-      username: "Administrator",
-      bio: "Application Administrator",
-      authProvider: "LOCAL",
-      isPremium: true,
-      roleId: adminRole.id,
-    },
-    create: {
-      email: "admin@vividwalls.com",
-      username: "Administrator",
-      passwordHash: adminPasswordHash,
-      bio: "Application Administrator",
-      authProvider: "LOCAL",
-      isPremium: true,
-      premiumUntil: new Date(Date.now() + 1000 * 60 * 60 * 24 * 365),
-      roleId: adminRole.id,
-    },
-  });
-
-  await prisma.user.upsert({
-    where: { email: "demo@vividwalls.com" },
-    update: {
-      username: "Demo User",
-      bio: "Wallpaper Lover",
-      authProvider: "LOCAL",
-      roleId: userRole.id,
-    },
-    create: {
-      email: "demo@vividwalls.com",
-      username: "Demo User",
-      passwordHash: demoPasswordHash,
-      bio: "Wallpaper Lover",
-      authProvider: "LOCAL",
-      isPremium: false,
-      roleId: userRole.id,
-    },
-  });
-
-  console.log("✅ Roles and seed users are present.");
+  console.log("FlexiWalls roles are ready.");
 }
 
 main()
