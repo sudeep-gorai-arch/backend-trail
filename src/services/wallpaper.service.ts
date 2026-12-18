@@ -956,6 +956,13 @@ async function uploadVideoToR2(
   }
 
   const extension = getExtension(file.originalname, file.mimetype);
+  const bytes = file.buffer;
+  // Reject arbitrary data labelled as a video. Native playback still needs codec validation.
+  const webm = bytes.length >= 4 && bytes.readUInt32BE(0) === 0x1a45dfa3;
+  const isoMedia = bytes.length >= 12 && bytes.toString("ascii", 4, 8) === "ftyp";
+  if ((extension === "webm" && !webm) || (extension !== "webm" && !isoMedia)) {
+    throw ApiError.badRequest("Unsupported or invalid video container.");
+  }
 
   const upload = await uploadBufferToR2({
     buffer: file.buffer,

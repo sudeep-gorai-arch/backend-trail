@@ -15,7 +15,7 @@ export async function compressCategoryThumbnail(
       return next(new Error("Uploaded thumbnail file buffer is empty."));
     }
 
-    const compressedBuffer = await sharp(req.file.buffer)
+    const compressedBuffer = await sharp(req.file.buffer, { limitInputPixels: 20_000_000 })
       .resize(400, 400, {
         fit: "cover",
         position: "centre",

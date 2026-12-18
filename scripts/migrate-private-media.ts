@@ -21,6 +21,13 @@ async function migrate() {
     for (const row of rows) {
       const oldPaths = [...new Set([row.originalPath, row.videoPath].filter((value): value is string => !!value && !value.startsWith(PRIVATE_OBJECT_PREFIX)))];
       if (!oldPaths.length) continue;
+      const previewRefs = [row.displayPath, row.thumbnailPath, row.videoPreviewPath, row.videoThumbnailPath,
+        ...row.wallpaperVariants.filter(v => !["ORIGINAL", "VIDEO"].includes(v.type)).map(v => v.url)];
+      if (oldPaths.some(old => previewRefs.includes(old))) {
+        console.error('REGENERATE_PUBLIC_PREVIEW_BEFORE_MIGRATION', row.id);
+        skipped++;
+        continue;
+      }
       const replacements = new Map<string, string>();
       for (const old of oldPaths) {
         let source;

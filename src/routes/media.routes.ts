@@ -36,7 +36,9 @@ router.get('/:token', rateLimit('media', { windowMs: 60_000, max: 120 }), asyncH
   res.setHeader('X-Content-Type-Options', 'nosniff');
   const mime = object.ContentType || w.mimeType;
   res.setHeader('Content-Type', /^(image\/(jpeg|png|webp|avif)|video\/(mp4|webm|quicktime|x-m4v|m4v))$/i.test(mime) ? mime : 'application/octet-stream');
-  res.setHeader('Content-Disposition', 'attachment');
+  const ext = w.extension.replace(/^\./, '').toLowerCase();
+  const safeExtension = /^[a-z0-9]{1,5}$/.test(ext) ? ext : 'bin';
+  res.setHeader('Content-Disposition', `attachment; filename="flexiwalls-${w.id}.${safeExtension}"`);
   res.setHeader('Accept-Ranges', 'bytes');
   if (object.ContentLength !== undefined) res.setHeader('Content-Length', String(object.ContentLength));
   if (object.ContentRange) { res.setHeader('Content-Range', object.ContentRange); res.status(206); }
