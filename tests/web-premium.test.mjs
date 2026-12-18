@@ -24,13 +24,19 @@ test('all published plans accept web orders in paise, with price set by the serv
   t.mock.method(razorpay.orders, 'create', async order => ({ ...order, id: 'order_test' }));
   t.mock.method(prisma.payment, 'create', async ({ data }) => data);
   const plans = await service.plans();
-  assert.deepEqual(plans.map(p => p.plan), ['MONTHLY', 'QUARTERLY', 'YEARLY', 'LIFETIME']);
+  assert.deepEqual(plans.map(p => p.plan), ['MONTHLY', 'YEARLY', 'LIFETIME']);
   for (const plan of plans) {
     const order = await service.createOrder('user', plan.plan);
     assert.equal(order.amount, plan.amount * 100);
     assert.equal(order.currency, plan.currency);
   }
   await assert.rejects(service.createOrder('user', 'FREE'), /Invalid subscription/);
+});
+
+test('quarterly is rejected before any new order can reach Razorpay', async () => {
+  const { createOrderBody } = await import('../src/validations/subscription.validation.ts');
+  assert.equal(createOrderBody.safeParse({ plan: 'QUARTERLY' }).success, false);
+  await assert.rejects(service.createOrder('user', 'QUARTERLY'), /Invalid subscription/);
 });
 
 test('active Play and lifetime customers cannot buy overlapping web access', async t => {
@@ -41,7 +47,7 @@ test('active Play and lifetime customers cannot buy overlapping web access', asy
   }
 });
 
-test('quarterly verification requires captured payment and extends a Jan 31 renewal to April 30', async t => {
+test('legacy quarterly verification requires captured payment and extends a Jan 31 renewal to April 30', async t => {
   const input = {
     plan: 'QUARTERLY', razorpay_order_id: 'order_test', razorpay_payment_id: 'pay_test',
     razorpay_signature: createHmac('sha256', 'test').update('order_test|pay_test').digest('hex'),

@@ -2,7 +2,6 @@ import { env } from './env';
 
 export type PaidSubscriptionPlan =
   | 'MONTHLY'
-  | 'QUARTERLY'
   | 'YEARLY'
   | 'LIFETIME';
 
@@ -25,15 +24,6 @@ export const SUBSCRIPTION_PLANS: Record<PaidSubscriptionPlan, PlanConfig> = {
     currency: 'INR',
     validityDays: 30,
     googlePlayProductId: env.GOOGLE_PLAY_MONTHLY_PRODUCT_ID,
-  },
-
-  QUARTERLY: {
-    plan: 'QUARTERLY',
-    title: 'Quarterly Premium',
-    description: 'Premium access for 3 months.',
-    amount: 249,
-    currency: 'INR',
-    validityDays: 90,
   },
 
   YEARLY: {

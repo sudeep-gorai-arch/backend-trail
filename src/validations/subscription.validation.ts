@@ -1,13 +1,14 @@
 import { z } from 'zod';
 
-const paidPlan = z.enum(['MONTHLY', 'QUARTERLY', 'YEARLY', 'LIFETIME']);
+const paidPlan = z.enum(['MONTHLY', 'YEARLY', 'LIFETIME']);
 
 export const createOrderBody = z.object({
   plan: paidPlan,
 });
 
+// Previously issued orders can still be reconciled against their stored payment.
 export const verifyPaymentBody = z.object({
-  plan: paidPlan,
+  plan: paidPlan.or(z.literal('QUARTERLY')),
   razorpay_order_id: z.string().trim().min(1, 'razorpay_order_id is required'),
   razorpay_payment_id: z.string().trim().min(1, 'razorpay_payment_id is required'),
   razorpay_signature: z.string().trim().min(1, 'razorpay_signature is required'),

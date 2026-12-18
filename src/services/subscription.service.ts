@@ -20,7 +20,8 @@ import { ApiError } from '../utils/ApiError';
 
 import { verifyRazorpaySignature } from '../utils/razorpay';
 
-type SubscriptionPlanCode = 'FREE' | PaidSubscriptionPlan;
+type RecordedPlan = PaidSubscriptionPlan | 'QUARTERLY';
+type SubscriptionPlanCode = 'FREE' | RecordedPlan;
 
 const PAID_PLANS = Object.values(SUBSCRIPTION_PLANS).map(({ plan }) => plan);
 
@@ -43,7 +44,7 @@ const assertPaidPlan = (plan: string): PaidSubscriptionPlan => {
 };
 
 const getEndDate = (
-  plan: PaidSubscriptionPlan,
+  plan: RecordedPlan,
   fromDate = new Date(),
 ) => {
   const end = new Date(fromDate);
@@ -247,7 +248,8 @@ export const subscriptionService = {
       razorpay_signature: string;
     },
   ) {
-    const paidPlan = assertPaidPlan(input.plan);
+    // Retired plans are accepted only for an existing, matching order below.
+    const paidPlan = input.plan === 'QUARTERLY' ? input.plan : assertPaidPlan(input.plan);
     const paymentRecord = await prisma.payment.findUnique({
       where: {
         orderId: input.razorpay_order_id,
