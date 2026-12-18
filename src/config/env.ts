@@ -49,7 +49,11 @@ const envSchema = z.object({
   R2_ACCOUNT_ID: z.string(),
   R2_ACCESS_KEY_ID: z.string(),
   R2_SECRET_ACCESS_KEY: z.string(),
-  R2_BUCKET_NAME: z.string(),
+  R2_BUCKET_NAME: z.string().min(1),
+  R2_PRIVATE_BUCKET_NAME: z.string().min(1).optional(),
+  PUBLIC_API_ORIGIN: z.string().url().optional(),
+  REQUIRE_GUEST_CREDENTIAL: z.enum(['true', 'false']).default('false'),
+  GUEST_NETWORK_DAILY_LIMIT: z.coerce.number().int().min(5).max(200).default(25),
   R2_PUBLIC_URL: z.string().url(),
 });
 
@@ -65,4 +69,11 @@ if (!parsed.success) {
 }
 
 export const env = parsed.data;
+if (env.R2_PRIVATE_BUCKET_NAME && env.R2_PRIVATE_BUCKET_NAME === env.R2_BUCKET_NAME) {
+  throw new Error('R2_PRIVATE_BUCKET_NAME must be a separate non-public bucket.');
+}
+if (env.NODE_ENV === 'production' && env.PUBLIC_API_ORIGIN &&
+    (new URL(env.PUBLIC_API_ORIGIN).protocol !== 'https:' || new URL(env.PUBLIC_API_ORIGIN).pathname !== '/')) {
+  throw new Error('PUBLIC_API_ORIGIN must be an HTTPS origin.');
+}
 export type Env = typeof env;

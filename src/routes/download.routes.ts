@@ -28,6 +28,8 @@ const commitBody = preflightBody.extend({
   clientRequestId: z.string().uuid(),
 });
 
+router.post('/guest-session', rateLimit('guest-session', { windowMs: 60_000, max: 20 }), asyncHandler(downloadController.guestSession));
+
 router.get(
   '/',
   authenticate,

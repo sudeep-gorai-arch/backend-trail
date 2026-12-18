@@ -206,12 +206,14 @@ const acknowledge = async (
 };
 
 const deactivatePurchase = async (userId: string, purchaseToken: string) => {
-  await prisma.subscription.updateMany({
+  await prisma.$transaction(async tx => {
+  await tx.$queryRaw`SELECT id FROM "users" WHERE id = ${userId}::uuid FOR UPDATE`;
+  await tx.subscription.updateMany({
     where: { userId, purchaseToken },
     data: { active: false },
   });
 
-  const anotherActive = await prisma.subscription.findFirst({
+  const anotherActive = await tx.subscription.findFirst({
     where: {
       userId,
       active: true,
@@ -221,12 +223,13 @@ const deactivatePurchase = async (userId: string, purchaseToken: string) => {
     orderBy: { endDate: 'desc' },
   });
 
-  await prisma.user.update({
+  await tx.user.update({
     where: { id: userId },
     data: {
       isPremium: Boolean(anotherActive),
       premiumUntil: anotherActive?.endDate ?? null,
     },
+  });
   });
 };
 
@@ -235,7 +238,9 @@ const persistEntitlement = async (
   input: VerifyInput,
   snapshot: PurchaseSnapshot,
 ) => {
-  const existingToken = await prisma.subscription.findUnique({
+  await prisma.$transaction(async tx => {
+  await tx.$queryRaw`SELECT id FROM "users" WHERE id = ${userId}::uuid FOR UPDATE`;
+  const existingToken = await tx.subscription.findUnique({
     where: { purchaseToken: input.purchaseToken },
   });
 
@@ -243,7 +248,7 @@ const persistEntitlement = async (
     throw ApiError.conflict('Google Play purchase was already claimed.');
   }
 
-  const duplicateOrder = await prisma.payment.findUnique({
+  const duplicateOrder = await tx.payment.findUnique({
     where: { orderId: snapshot.orderId },
   });
 
@@ -251,7 +256,6 @@ const persistEntitlement = async (
     throw ApiError.conflict('Google Play order was already claimed.');
   }
 
-  await prisma.$transaction(async tx => {
     const activeLifetime = await tx.subscription.findFirst({
       where: {
         userId,
@@ -284,6 +288,7 @@ const persistEntitlement = async (
       await tx.subscription.updateMany({
         where: {
           userId,
+          platform: SubscriptionPlatform.GOOGLE,
           active: true,
           NOT: { purchaseToken: input.purchaseToken },
         },
@@ -589,7 +594,7 @@ export const googlePlayBillingService = {
       if (error?.statusCode && error.statusCode < 500) {
         console.warn('GOOGLE PLAY SYNC WARNING', error.message);
       } else {
-        console.error('GOOGLE PLAY SYNC ERROR', error);
+        console.error('GOOGLE PLAY SYNC ERROR', error instanceof Error ? error.name : 'UnknownError');
       }
     }
   },

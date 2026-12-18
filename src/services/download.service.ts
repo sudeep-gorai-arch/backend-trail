@@ -2,6 +2,8 @@ import { randomUUID } from 'crypto';
 
 import prisma from '../config/prisma';
 import { ApiError } from '../utils/ApiError';
+import { env } from '../config/env';
+import { resolveStoredObject } from './r2.service';
 
 const FREE_DAILY_LIMIT = 5;
 const SERIALIZABLE_RETRY_COUNT = 3;
@@ -12,6 +14,7 @@ type DownloadAccessInput = {
   wallpaperId: string;
   userId: string | null;
   guestId: string | null;
+  networkKey?: string;
 };
 
 type CommitDownloadInput = DownloadAccessInput & {
@@ -113,16 +116,11 @@ const getWallpaper = async (wallpaperId: string): Promise<AnyObj> => {
     include: wallpaperInclude,
   });
 
-  if (!wallpaper || !wallpaper.active) {
+  if (!wallpaper || !wallpaper.active || wallpaper.deletedAt || wallpaper.status !== "READY") {
     throw ApiError.notFound('Wallpaper not found.');
   }
 
-  const record = wallpaper as AnyObj;
-  if (record.status && record.status !== 'READY') {
-    throw ApiError.badRequest('Wallpaper is still processing.');
-  }
-
-  return normalizeWallpaperMedia(record);
+  return normalizeWallpaperMedia(wallpaper as AnyObj);
 };
 
 const getUser = async (userId: string) => {
@@ -167,31 +165,8 @@ const assertDownloadAllowed = (input: {
   }
 };
 
-const resetUserDailyCountIfNeeded = async (user: AnyObj) => {
-  if (isSameCalendarDay(user.lastDownloadReset)) {
-    return Number(user.dailyDownloadCount || 0);
-  }
-
-  const updated = await prisma.user.update({
-    where: { id: user.id },
-    data: { dailyDownloadCount: 0, lastDownloadReset: new Date() },
-    select: { dailyDownloadCount: true },
-  });
-  return updated.dailyDownloadCount;
-};
-
-const resetGuestDailyCountIfNeeded = async (guest: AnyObj) => {
-  if (isSameCalendarDay(guest.lastDownloadReset)) {
-    return Number(guest.dailyDownloadCount || 0);
-  }
-
-  const updated = await prisma.guest.update({
-    where: { id: guest.id },
-    data: { dailyDownloadCount: 0, lastDownloadReset: new Date() },
-    select: { dailyDownloadCount: true },
-  });
-  return updated.dailyDownloadCount;
-};
+const effectiveDailyCount = (owner: AnyObj) =>
+  isSameCalendarDay(owner.lastDownloadReset) ? Number(owner.dailyDownloadCount || 0) : 0;
 
 const buildAccessResponse = (input: {
   wallpaper: AnyObj;
@@ -210,13 +185,14 @@ const buildAccessResponse = (input: {
     wallpaperId: wallpaper.id,
     mediaType: wallpaper.mediaType,
     isVideo: wallpaper.isVideo,
-    downloadUrl: wallpaper.downloadUrl,
-    imageUrl: wallpaper.imageUrl ?? wallpaper.downloadUrl,
-    thumbnailUrl:
-      wallpaper.thumbnailUrl ?? wallpaper.imageUrl ?? wallpaper.downloadUrl,
-    videoUrl: wallpaper.videoUrl,
-    videoPreviewUrl: wallpaper.videoPreviewUrl,
-    videoThumbnailUrl: wallpaper.videoThumbnailUrl,
+    // The controller issues an authorization URL based on downloadId.
+    // Never place original storage paths in a client response.
+    downloadUrl: null,
+    imageUrl: null,
+    thumbnailUrl: null,
+    videoUrl: null,
+    videoPreviewUrl: null,
+    videoThumbnailUrl: null,
     extension: wallpaper.extension ?? null,
     mimeType: wallpaper.mimeType ?? wallpaper.mime_type ?? null,
     quality: wallpaper.quality ?? '4K',
@@ -256,7 +232,7 @@ const getAccessState = async ({
   if (userId) {
     const user = await getUser(userId);
     const premiumActive = isPremiumActive(user.premiumUntil, user.isPremium);
-    const dailyCount = await resetUserDailyCountIfNeeded(user);
+    const dailyCount = effectiveDailyCount(user);
 
     assertDownloadAllowed({
       isGuest: false,
@@ -271,7 +247,7 @@ const getAccessState = async ({
   if (!guestId) throw ApiError.badRequest('Guest ID is required.');
 
   const guest = await getGuest(guestId);
-  const dailyCount = await resetGuestDailyCountIfNeeded(guest);
+  const dailyCount = effectiveDailyCount(guest);
 
   assertDownloadAllowed({
     isGuest: true,
@@ -326,11 +302,11 @@ const getCurrentDailyCount = async (input: CommitDownloadInput) => {
     const user = await getUser(input.userId);
     return isPremiumActive(user.premiumUntil, user.isPremium)
       ? null
-      : resetUserDailyCountIfNeeded(user);
+      : effectiveDailyCount(user);
   }
 
   const guest = await getGuest(input.guestId!);
-  return resetGuestDailyCountIfNeeded(guest);
+  return effectiveDailyCount(guest);
 };
 
 const buildExistingCommitResponse = async (
@@ -339,7 +315,12 @@ const buildExistingCommitResponse = async (
 ) => {
   assertExistingCommitOwner(existing, input);
 
-  const wallpaper = normalizeWallpaperMedia(existing.wallpaper as AnyObj);
+  // A retry may reuse the counted request, but never bypass current access
+  // or republished/withdrawn media state.
+  const wallpaper = await getWallpaper(input.wallpaperId);
+  if (existing.createdAt && Date.now() - new Date(existing.createdAt).getTime() > 24 * 60 * 60_000) {
+    throw ApiError.conflict('Download retry expired; start a new request.');
+  }
   const dailyCount = await getCurrentDailyCount(input);
   let premiumActive = false;
 
@@ -348,6 +329,9 @@ const buildExistingCommitResponse = async (
     premiumActive = isPremiumActive(user.premiumUntil, user.isPremium);
   }
 
+  if (wallpaper.isPremium && !premiumActive) {
+    throw ApiError.forbidden('Premium subscription required.');
+  }
   return buildAccessResponse({
     wallpaper,
     dailyDownloadCount: dailyCount,
@@ -374,13 +358,17 @@ const commitOnce = async (input: CommitDownloadInput): Promise<AnyObj> => {
             include: wallpaperInclude,
           });
 
-          if (!wallpaper || !wallpaper.active) {
+          if (!wallpaper || !wallpaper.active || wallpaper.deletedAt || wallpaper.status !== "READY") {
             throw ApiError.notFound('Wallpaper not found.');
           }
 
           const normalizedWallpaper = normalizeWallpaperMedia(
             wallpaper as AnyObj,
           );
+          // A missing/unconfigured asset must not consume the daily quota.
+          const original = wallpaper.mediaType === 'VIDEO' ? wallpaper.videoPath : wallpaper.originalPath;
+          if (!original) throw ApiError.notFound('Download media is unavailable.');
+          resolveStoredObject(original);
           let premiumActive = false;
           let dailyCount = 0;
 
@@ -415,9 +403,17 @@ const commitOnce = async (input: CommitDownloadInput): Promise<AnyObj> => {
               dailyCount,
             });
           } else {
-            if (!input.guestId) {
-              throw ApiError.badRequest('Guest ID is required.');
+            if (!input.guestId || !input.networkKey) {
+              throw ApiError.badRequest('Guest authorization is required.');
             }
+            const bucket = await tx.guestNetworkQuota.upsert({
+              where: { key: input.networkKey },
+              update: { count: { increment: 1 } },
+              create: { key: input.networkKey, count: 1, expiresAt: new Date(Date.now() + 48 * 60 * 60_000) },
+              select: { count: true },
+            });
+            if (bucket.count > env.GUEST_NETWORK_DAILY_LIMIT)
+              throw ApiError.forbidden('Daily guest network download limit reached. Sign in to continue.');
 
             let guest = await tx.guest.findUnique({
               where: { id: input.guestId },
@@ -559,13 +555,13 @@ export const downloadService = {
   async list(userId: string, limit: number, offset: number) {
     const [downloads, total] = await Promise.all([
       prisma.download.findMany({
-        where: { userId },
+        where: { userId, wallpaper: { active: true, deletedAt: null, status: 'READY' } },
         include: { wallpaper: { include: wallpaperInclude } },
         orderBy: { createdAt: 'desc' },
         skip: offset,
         take: limit,
       }),
-      prisma.download.count({ where: { userId } }),
+      prisma.download.count({ where: { userId, wallpaper: { active: true, deletedAt: null, status: 'READY' } } }),
     ]);
 
     return {

@@ -13,7 +13,7 @@ Object.assign(process.env, {
 const unexpected = () => { throw new Error("Unexpected persistence call"); };
 globalThis.prisma = {
   subscription: { findFirst: unexpected }, user: { findUnique: unexpected },
-  payment: { findUnique: unexpected, create: unexpected }, $transaction: unexpected,
+  payment: { findUnique: unexpected, findFirst: unexpected, create: unexpected }, $transaction: unexpected,
 };
 const { subscriptionService: service } = await import('../src/services/subscription.service.ts');
 const { razorpay } = await import('../src/config/razorpay.ts');
@@ -58,10 +58,13 @@ test('legacy quarterly verification requires captured payment and extends a Jan 
   t.mock.method(razorpay.orders, 'fetch', async () => ({ notes }));
   const capture = { order_id: 'order_test', currency: 'INR', amount: 24900, status: 'authorized', created_at: 1 };
   t.mock.method(razorpay.payments, 'fetch', async () => capture);
-  t.mock.method(prisma.user, 'findUnique', async () => ({ premiumUntil: new Date('2099-01-31T10:00:00Z') }));
+  t.mock.method(prisma.user, 'findUnique', async () => ({ premiumUntil: new Date('2099-04-30T10:00:00Z'), isPremium: true, subscriptions: [], payments: [] }));
+  t.mock.method(prisma.subscription, 'findFirst', async () => ({ id: 'sub', endDate: new Date('2099-04-30T10:00:00Z'), plan: 'QUARTERLY' }));
+  t.mock.method(prisma.payment, 'findFirst', async () => null);
   const save = async ({ data }) => data;
   t.mock.method(prisma, '$transaction', async run => run({
-    subscription: { updateMany: save, create: save }, payment: { update: save }, user: { update: save },
+    $queryRaw: async () => [],
+    subscription: { updateMany: save, create: async ({ data }) => { assert.equal(data.endDate.toISOString(), '2099-04-30T10:00:00.000Z'); return data; }, findFirst: async () => ({ endDate: new Date('2099-01-31T10:00:00Z'), plan: 'MONTHLY' }) }, payment: { update: save, findUnique: async () => payment }, user: { update: save },
   }));
   await assert.rejects(service.verify('user', input), /not been captured/);
   capture.status = 'captured';

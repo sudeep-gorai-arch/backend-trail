@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { ApiError } from "../utils/ApiError";
 
 import { categoryService } from "../services/category.service";
 
@@ -53,9 +54,8 @@ export const categoryController = {
   ) {
     const categories = await categoryService.list({
       active:
-        typeof req.query.active === "boolean"
-          ? req.query.active
-          : undefined,
+        req.user?.role?.name !== "ADMIN" ? true :
+        typeof req.query.active === "boolean" ? req.query.active : undefined,
 
       premiumOnly:
         typeof req.query.premiumOnly === "boolean"
@@ -77,6 +77,7 @@ export const categoryController = {
 
   async getBySlug(req: Request, res: Response) {
     const category = await categoryService.getBySlug(req.params.slug);
+    if (!category.active && req.user?.role?.name !== "ADMIN") throw ApiError.notFound("Category not found.");
 
     return response.success(res, toCategoryDTO(req, category));
   },

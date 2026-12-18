@@ -62,8 +62,8 @@ function parseBooleanQuery(value: unknown): boolean | undefined {
 function parseNumberQuery(value: unknown, fallback: number): number {
   const parsed = Number(value);
 
-  if (Number.isFinite(parsed) && parsed >= 0) {
-    return parsed;
+  if (Number.isSafeInteger(parsed) && parsed >= 0) {
+    return Math.min(parsed, 100_000);
   }
 
   return fallback;
@@ -75,10 +75,10 @@ async function getPremiumAccess(req: Request): Promise<boolean> {
 
 function assertPremiumWallpaperAccess(
   wallpaper: Record<string, any>,
-  canAccessPremium: boolean
+  admin: boolean
 ) {
-  if (wallpaper.isPremium && !canAccessPremium) {
-    throw ApiError.forbidden("Premium subscription required.");
+  if (!admin && (!wallpaper.active || wallpaper.deletedAt || wallpaper.status !== "READY")) {
+    throw ApiError.notFound("Wallpaper not found.");
   }
 }
 
@@ -153,7 +153,7 @@ export const wallpaperController = {
   // ======================================================
 
   async list(req: Request, res: Response) {
-    const limit = parseNumberQuery(req.query.limit, 20);
+    const limit = Math.max(1, Math.min(100, parseNumberQuery(req.query.limit, 20)));
 
     const offset = parseNumberQuery(req.query.offset, 0);
 
@@ -165,7 +165,8 @@ export const wallpaperController = {
 
     const featured = parseBooleanQuery(req.query.featured);
 
-    const active = parseBooleanQuery(req.query.active);
+    const admin = req.user?.role?.name === "ADMIN";
+    const active = admin ? parseBooleanQuery(req.query.active) : true;
 
     const quality = req.query.quality as WallpaperQuality | undefined;
 
@@ -188,6 +189,7 @@ export const wallpaperController = {
       premium,
       featured,
       active,
+      admin,
       quality,
       sort,
     });
@@ -208,7 +210,7 @@ export const wallpaperController = {
   // ======================================================
 
   async featured(req: Request, res: Response) {
-    const limit = parseNumberQuery(req.query.limit, 10);
+    const limit = Math.max(1, Math.min(100, parseNumberQuery(req.query.limit, 10)));
 
     const canAccessPremium = await getPremiumAccess(req);
     const wallpapers = await wallpaperService.getFeatured(limit);
@@ -226,7 +228,7 @@ export const wallpaperController = {
   // ======================================================
 
   async trending(req: Request, res: Response) {
-    const limit = parseNumberQuery(req.query.limit, 20);
+    const limit = Math.max(1, Math.min(100, parseNumberQuery(req.query.limit, 20)));
 
     const canAccessPremium = await getPremiumAccess(req);
     const wallpapers = await wallpaperService.getTrending(limit);
@@ -244,11 +246,10 @@ export const wallpaperController = {
   // ======================================================
 
   async topWeek(req: Request, res: Response) {
-    const limit = parseNumberQuery(req.query.limit, 10);
+    const limit = Math.max(1, Math.min(100, parseNumberQuery(req.query.limit, 10)));
 
-    const category = (req.query.categorySlug || req.query.category) as
-      | string
-      | undefined;
+    const rawCategory = req.query.categorySlug || req.query.category;
+    const category = typeof rawCategory === "string" ? rawCategory.slice(0, 100) : undefined;
 
     const canAccessPremium = await getPremiumAccess(req);
     const wallpapers = await wallpaperService.getTopWeek({
@@ -269,7 +270,7 @@ export const wallpaperController = {
   // ======================================================
 
   async premium(req: Request, res: Response) {
-    const limit = parseNumberQuery(req.query.limit, 20);
+    const limit = Math.max(1, Math.min(100, parseNumberQuery(req.query.limit, 20)));
 
     const canAccessPremium = await getPremiumAccess(req);
     const wallpapers = await wallpaperService.getPremium(limit);
@@ -290,7 +291,7 @@ export const wallpaperController = {
     const canAccessPremium = await getPremiumAccess(req);
     const wallpaper = await wallpaperService.getById(req.params.id);
 
-    assertPremiumWallpaperAccess(wallpaper, canAccessPremium);
+    assertPremiumWallpaperAccess(wallpaper, req.user?.role?.name === "ADMIN");
     response.success(
       res,
       toWallpaperDTO(req, wallpaper, { canAccessPremium })
@@ -305,7 +306,7 @@ export const wallpaperController = {
     const canAccessPremium = await getPremiumAccess(req);
     const wallpaper = await wallpaperService.getBySlug(req.params.slug);
 
-    assertPremiumWallpaperAccess(wallpaper, canAccessPremium);
+    assertPremiumWallpaperAccess(wallpaper, req.user?.role?.name === "ADMIN");
     response.success(
       res,
       toWallpaperDTO(req, wallpaper, { canAccessPremium })
@@ -317,7 +318,7 @@ export const wallpaperController = {
   // ======================================================
 
   async getByCategory(req: Request, res: Response) {
-    const limit = parseNumberQuery(req.query.limit, 20);
+    const limit = Math.max(1, Math.min(100, parseNumberQuery(req.query.limit, 20)));
 
     const offset = parseNumberQuery(req.query.offset, 0);
 
@@ -347,7 +348,7 @@ export const wallpaperController = {
   async search(req: Request, res: Response) {
     const q = req.query.q as string;
 
-    const limit = parseNumberQuery(req.query.limit, 20);
+    const limit = Math.max(1, Math.min(100, parseNumberQuery(req.query.limit, 20)));
 
     const offset = parseNumberQuery(req.query.offset, 0);
 
@@ -370,7 +371,7 @@ export const wallpaperController = {
   // ======================================================
 
   async related(req: Request, res: Response) {
-    const limit = parseNumberQuery(req.query.limit, 10);
+    const limit = Math.max(1, Math.min(100, parseNumberQuery(req.query.limit, 10)));
 
     const canAccessPremium = await getPremiumAccess(req);
     const wallpapers = await wallpaperService.related(req.params.id, limit);
@@ -576,8 +577,8 @@ export const wallpaperController = {
   // INCREMENT DOWNLOAD COUNT
   // ======================================================
 
-  async incrementDownloads(req: Request, res: Response) {
-    await wallpaperService.incrementDownloads(req.params.id);
+  async incrementDownloads(_req: Request, res: Response) {
+    // Canonical download counts are updated only by committed authorizations.
 
     response.success(res, {
       success: true,

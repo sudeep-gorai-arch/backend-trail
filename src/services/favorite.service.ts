@@ -78,7 +78,7 @@ const getWallpaper = async (wallpaperId: string): Promise<AnyObj> => {
     throw ApiError.notFound("Wallpaper not found.");
   }
 
-  if (!wallpaper.active) {
+  if (!wallpaper.active || wallpaper.deletedAt || wallpaper.status !== "READY") {
     throw ApiError.notFound("Wallpaper is inactive.");
   }
 
@@ -119,7 +119,7 @@ export const favoriteService = {
     const [favorites, total] = await Promise.all([
       prisma.favorite.findMany({
         where: {
-          userId,
+          userId, wallpaper: { active: true, deletedAt: null, status: "READY" },
         },
 
         include: {
@@ -138,7 +138,7 @@ export const favoriteService = {
 
       prisma.favorite.count({
         where: {
-          userId,
+          userId, wallpaper: { active: true, deletedAt: null, status: "READY" },
         },
       }),
     ]);
@@ -179,7 +179,7 @@ export const favoriteService = {
       userId,
       wallpaper: {
         is: {
-          active: true,
+          active: true, deletedAt: null, status: "READY",
           mediaType: WallpaperMediaType.VIDEO,
         },
       },

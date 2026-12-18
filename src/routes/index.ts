@@ -8,6 +8,7 @@ import favoriteRoutes from './favorite.routes';
 import downloadRoutes from './download.routes';
 import likeRoutes from './like.routes';
 import subscriptionRoutes from './subscription.routes';
+import mediaRoutes from './media.routes';
 
 const router = Router();
 
@@ -18,6 +19,7 @@ router.use('/wallpapers', wallpaperRoutes);
 router.use('/categories', categoryRoutes);
 router.use('/favorites', favoriteRoutes);
 router.use('/downloads', downloadRoutes);
+router.use('/media', mediaRoutes);
 router.use('/likes', likeRoutes);
 router.use('/subscriptions', subscriptionRoutes);
 

@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { authenticate } from "../middlewares/auth.middleware";
+import { authenticate, optionalAuthenticate } from "../middlewares/auth.middleware";
 import { adminOnly } from "../middlewares/admin.middleware";
 
 import { categoryController } from "../controllers/category.controller";
@@ -8,7 +8,7 @@ import { validate } from "../middlewares/validate.middleware";
 
 import { asyncHandler } from "../utils/asyncHandler";
 
-import { upload } from "../middlewares/upload.middleware";
+import { upload, boundUpload } from "../middlewares/upload.middleware";
 
 import { compressCategoryThumbnail } from "../middlewares/categoryThumbnail.middleware";
 
@@ -29,6 +29,7 @@ const router = Router();
 // GET /api/categories
 router.get(
   "/",
+  optionalAuthenticate,
   validate({
     query: categoryListQuery,
   }),
@@ -38,6 +39,7 @@ router.get(
 // GET /api/categories/:slug
 router.get(
   "/:slug",
+  optionalAuthenticate,
   validate({
     params: categorySlugParams,
   }),
@@ -45,7 +47,7 @@ router.get(
 );
 
 // All following routes mutate application content and require the ADMIN role.
-router.use(authenticate, adminOnly);
+router.use(authenticate, adminOnly, boundUpload);
 
 // ======================================================
 // ADMIN ROUTES
