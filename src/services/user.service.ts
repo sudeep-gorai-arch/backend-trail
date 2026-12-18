@@ -87,7 +87,7 @@ export const userService = {
   ) {
     await getUserOrThrow(userId);
 
-    return prisma.user.update({
+    await prisma.user.update({
       where: {
         id: userId,
       },
@@ -99,7 +99,9 @@ export const userService = {
 
         avatarUrl: data.avatarUrl,
       },
+      select: { id: true },
     });
+    return this.me(userId);
   },
 
   async deleteAccount(userId: string) {

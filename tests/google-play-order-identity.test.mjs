@@ -15,6 +15,6 @@ test('Google Play subscription renewal does not overwrite its unique orderId', (
   const persistence = source.split('    const subscription = existingToken')[1].split('    const notes = {')[0];
   assert.doesNotMatch(persistence, /orderId:\s*snapshot\.orderId/);
   assert.equal((persistence.match(/orderId:\s*tokenOrderId\(input\.purchaseToken\)/g) ?? []).length, 2);
-  assert.match(source, /const duplicateOrder = await prisma\.payment\.findUnique/);
+  assert.match(source, /const duplicateOrder = await tx\.payment\.findUnique/);
   assert.match(source, /duplicateOrder\.subscriptionId \?\? subscription\.id/);
 });

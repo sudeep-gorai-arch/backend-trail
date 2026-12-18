@@ -15,4 +15,4 @@ export const signToken = (payload: JwtPayload): string =>
   } as SignOptions);
 
 export const verifyToken = (token: string): JwtPayload =>
-  jwt.verify(token, env.JWT_SECRET) as JwtPayload;
+  jwt.verify(token, env.JWT_SECRET, { algorithms: ["HS256"] }) as JwtPayload;

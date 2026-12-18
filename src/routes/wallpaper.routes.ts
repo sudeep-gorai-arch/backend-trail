@@ -3,7 +3,7 @@ import { rateLimit } from "../middlewares/rateLimit.middleware";
 
 import { wallpaperController } from "../controllers/wallpaper.controller";
 
-import { upload } from "../middlewares/upload.middleware";
+import { upload, boundUpload } from "../middlewares/upload.middleware";
 import { authenticate, optionalAuthenticate } from "../middlewares/auth.middleware";
 import { adminOnly } from "../middlewares/admin.middleware";
 import { validate } from "../middlewares/validate.middleware";
@@ -207,7 +207,7 @@ router.post(
 
 export default router;
 // All following routes mutate application content and require the ADMIN role.
-router.use(authenticate, adminOnly);
+router.use(authenticate, adminOnly, boundUpload);
 
 // ======================================================
 // CREATE

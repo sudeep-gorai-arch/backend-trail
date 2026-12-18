@@ -3,25 +3,34 @@ import { Request, Response } from 'express';
 import { downloadService } from '../services/download.service';
 import { response, buildPagination } from '../utils/ApiResponse';
 import { toWallpaperDTO } from '../utils/dto';
-import { absoluteUrl } from '../utils/url';
+import { env } from '../config/env';
+import { ApiError } from '../utils/ApiError';
+import { guestCredential, validGuestCredential, mediaUrl, networkQuotaKey } from '../utils/mediaAuthorization';
 import { validatedGuestId } from '../utils/guestIdentity';
 
-const withAbsoluteMedia = (req: Request, payload: Record<string, any>) => ({
-  ...payload,
-  downloadUrl: absoluteUrl(req, payload.downloadUrl),
-  imageUrl: absoluteUrl(req, payload.imageUrl),
-  thumbnailUrl: absoluteUrl(req, payload.thumbnailUrl),
-  videoUrl: absoluteUrl(req, payload.videoUrl),
-  videoPreviewUrl: absoluteUrl(req, payload.videoPreviewUrl),
-  videoThumbnailUrl: absoluteUrl(req, payload.videoThumbnailUrl),
-});
+const withAbsoluteMedia = (_req: Request, payload: Record<string, any>) => {
+  const url = payload.downloadId ? mediaUrl(payload.downloadId) : null;
+  return { ...payload, downloadUrl: url, imageUrl: payload.isVideo ? null : url,
+    videoUrl: payload.isVideo ? url : null };
+};
 
-const getOwner = (req: Request) => ({
-  userId: req.user?.id ?? null,
-  guestId: req.user?.id ? null : validatedGuestId(req.header('x-guest-id')),
-});
+const getOwner = (req: Request) => {
+  if (req.user?.id) return { userId: req.user.id, guestId: null };
+  const guestId = validatedGuestId(req.header('x-guest-id'));
+  if (!guestId) throw ApiError.badRequest('Guest ID is required.');
+  const credential = req.header('x-guest-credential');
+  if ((credential || env.REQUIRE_GUEST_CREDENTIAL === 'true') && !validGuestCredential(guestId, credential))
+    throw ApiError.forbidden('Guest authorization expired. Retry after refreshing the guest session.');
+  return { userId: null, guestId, networkKey: networkQuotaKey(req.ip || req.socket.remoteAddress || 'unknown') };
+};
 
 export const downloadController = {
+  async guestSession(req: Request, res: Response) {
+    const guestId = validatedGuestId(req.header('x-guest-id'));
+    if (!guestId) throw ApiError.badRequest('Guest ID is required.');
+    res.setHeader('Cache-Control', 'no-store');
+    response.success(res, { guestId, credential: guestCredential(guestId) });
+  },
   async list(req: Request, res: Response) {
     const { limit, offset } = req.query as unknown as {
       limit: number;
@@ -54,6 +63,7 @@ export const downloadController = {
   },
 
   async commit(req: Request, res: Response) {
+    res.setHeader("Cache-Control", "no-store");
     const result = await downloadService.commit({
       wallpaperId: req.body.wallpaperId,
       clientRequestId: req.body.clientRequestId,
@@ -68,6 +78,7 @@ export const downloadController = {
   },
 
   async record(req: Request, res: Response) {
+    res.setHeader("Cache-Control", "no-store");
     const result = await downloadService.record({
       wallpaperId: req.body.wallpaperId,
       ...getOwner(req),

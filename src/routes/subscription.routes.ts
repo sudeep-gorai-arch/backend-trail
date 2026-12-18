@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { rateLimit } from '../middlewares/rateLimit.middleware';
 
 import { authenticate } from '../middlewares/auth.middleware';
 import { validate } from '../middlewares/validate.middleware';
@@ -26,7 +27,7 @@ router.get('/plans', asyncHandler(subscriptionController.getPlans));
 // PROTECTED
 // ======================================================
 
-router.use(authenticate);
+router.use(rateLimit('billing', { windowMs: 60_000, max: 30 }), authenticate);
 
 // ======================================
 // CREATE RAZORPAY ORDER

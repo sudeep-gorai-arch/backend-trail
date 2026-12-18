@@ -67,6 +67,7 @@ const googleRequest = async <T>(
   try {
     response = await fetch(`${API_ROOT}${path}`, {
       ...init,
+      signal: AbortSignal.timeout(12_000),
       headers: {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',

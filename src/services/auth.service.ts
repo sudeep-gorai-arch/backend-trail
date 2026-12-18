@@ -1,3 +1,4 @@
+import { sessionTokenHash } from '../utils/sessionToken';
 import type { User } from '@prisma/client';
 
 import prisma from '../config/prisma';
@@ -84,40 +85,20 @@ export const authService = {
     }
 
     // Close previous active sessions
-    await prisma.userSession.updateMany({
-      where: {
-        userId: user.id,
-        isActive: true,
-      },
-      data: {
-        isActive: false,
-        logoutAt: new Date(),
-      },
-    });
-
     const token = signToken({
       sub: user.id,
       email: user.email,
       role: user.role?.name,
     });
-
-    await prisma.userSession.create({
-      data: {
-        userId: user.id,
-        token,
-        ipAddress: ip,
-        userAgent,
-        isActive: true,
-      },
-    });
-
-    await prisma.user.update({
-      where: {
-        id: user.id,
-      },
-      data: {
-        lastSeen: new Date(),
-      },
+    await prisma.$transaction(async tx => {
+      await tx.user.update({ where: { id: user.id }, data: { lastSeen: new Date() } });
+      await tx.userSession.updateMany({
+        where: { userId: user.id, isActive: true },
+        data: { isActive: false, logoutAt: new Date() },
+      });
+      await tx.userSession.create({
+        data: { userId: user.id, token: sessionTokenHash(token), ipAddress: ip, userAgent, isActive: true },
+      });
     });
 
     return {
@@ -128,62 +109,13 @@ export const authService = {
 
 
   async logout(token: string) {
-
-    const session =
-      await prisma.userSession.findUnique({
-
-        where: {
-
-          token
-
-        }
-
-      });
-
-
-
-
-    if (!session) {
-
-      throw ApiError.unauthorized(
-        'Invalid session'
-      );
-
-    }
-
-
-
-
-    await prisma.userSession.update({
-
-      where: {
-
-        token
-
-      },
-
-
-      data: {
-
-        isActive: false,
-
-        logoutAt: new Date()
-
-      }
-
+    const result = await prisma.userSession.updateMany({
+      where: { token: { in: [sessionTokenHash(token), token] }, isActive: true },
+      data: { isActive: false, logoutAt: new Date() },
     });
-
-
-
-    return {
-
-      success: true
-
-    };
-
-
+    if (!result.count) throw ApiError.unauthorized('Invalid session');
+    return { success: true };
   },
-
 
   async googleLogin(
     idToken: string,
@@ -200,7 +132,7 @@ export const authService = {
       await googleClient.verifyIdToken({
         idToken,
         audience: process.env.GOOGLE_CLIENT_ID,
-      });
+      }).catch(() => { throw ApiError.unauthorized("Invalid Google token."); });
 
     const payload = ticket.getPayload();
 
@@ -232,22 +164,10 @@ export const authService = {
     const avatar = payload.picture;
 
     let user =
-      await prisma.user.findFirst({
-        where: {
-          OR: [
-            {
-              googleId,
-            },
-            {
-              email,
-            },
-          ],
-        },
-
-        include: {
-          role: true,
-        },
-      });
+      await prisma.user.findUnique({ where: { googleId }, include: { role: true } });
+    if (!user && await prisma.user.findUnique({ where: { email } })) {
+      throw ApiError.conflict("An account already exists for this email. Use its existing sign-in method.");
+    }
 
     // ------------------------------------
     // Create New User
@@ -302,34 +222,6 @@ export const authService = {
     }
 
     // ------------------------------------
-    // Link Existing LOCAL Account
-    // ------------------------------------
-
-    else if (!user.googleId) {
-      user =
-        await prisma.user.update({
-          where: {
-            id: user.id,
-          },
-
-          data: {
-            googleId,
-
-            authProvider: "GOOGLE",
-
-            avatarUrl:
-              user.avatarUrl ?? avatar,
-
-            lastSeen: new Date(),
-          },
-
-          include: {
-            role: true,
-          },
-        });
-    }
-
-    // ------------------------------------
     // Existing Google User
     // ------------------------------------
 
@@ -352,19 +244,6 @@ export const authService = {
 
     // Close previous sessions
 
-    await prisma.userSession.updateMany({
-      where: {
-        userId: user.id,
-        isActive: true,
-      },
-
-      data: {
-        isActive: false,
-
-        logoutAt: new Date(),
-      },
-    });
-
     const token = signToken({
       sub: user.id,
 
@@ -372,19 +251,15 @@ export const authService = {
 
       role: user.role?.name,
     });
-
-    await prisma.userSession.create({
-      data: {
-        userId: user.id,
-
-        token,
-
-        ipAddress: ip,
-
-        userAgent,
-
-        isActive: true,
-      },
+    await prisma.$transaction(async tx => {
+      await tx.user.update({ where: { id: user.id }, data: { lastSeen: new Date() } });
+      await tx.userSession.updateMany({
+        where: { userId: user.id, isActive: true },
+        data: { isActive: false, logoutAt: new Date() },
+      });
+      await tx.userSession.create({
+        data: { userId: user.id, token: sessionTokenHash(token), ipAddress: ip, userAgent, isActive: true },
+      });
     });
 
     return {

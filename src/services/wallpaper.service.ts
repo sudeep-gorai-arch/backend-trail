@@ -32,6 +32,7 @@ export interface ListWallpaperParams {
   featured?: boolean;
 
   active?: boolean;
+  admin?: boolean;
 
   quality?: WallpaperQuality;
 
@@ -849,7 +850,7 @@ async function processWallpaperForR2(
     throw ApiError.badRequest("Uploaded wallpaper file buffer is empty.");
   }
 
-  const metadata = await sharp(file.buffer).rotate().metadata();
+  const metadata = await sharp(file.buffer, { limitInputPixels: 50_000_000 }).rotate().metadata();
 
   const width = metadata.width ?? 0;
   const height = metadata.height ?? 0;
@@ -858,7 +859,7 @@ async function processWallpaperForR2(
     throw ApiError.badRequest("Invalid wallpaper image.");
   }
 
-  const displayBuffer = await sharp(file.buffer)
+  const displayBuffer = await sharp(file.buffer, { limitInputPixels: 50_000_000 })
     .rotate()
     .resize({
       width: 1440,
@@ -870,7 +871,7 @@ async function processWallpaperForR2(
     })
     .toBuffer();
 
-  const thumbnailBuffer = await sharp(file.buffer)
+  const thumbnailBuffer = await sharp(file.buffer, { limitInputPixels: 50_000_000 })
     .rotate()
     .resize(400, 400, {
       fit: "cover",
@@ -888,6 +889,7 @@ async function processWallpaperForR2(
       file.originalname || `${slug}.${getExtension(file.originalname, file.mimetype)}`,
     contentType: file.mimetype || "application/octet-stream",
     folder: `${folders.original}/${categoryFolder}`,
+    privateObject: true,
   });
 
   const displayUpload = await uploadBufferToR2({
@@ -960,6 +962,7 @@ async function uploadVideoToR2(
     originalName: `${slug}.${extension}`,
     contentType: file.mimetype || "application/octet-stream",
     folder: `videos/${categoryFolder}`,
+    privateObject: true,
   });
 
   return {
@@ -1309,15 +1312,15 @@ export const wallpaperService = {
     premium,
     featured,
     active = true,
+    admin = false,
     quality,
     sort,
   }: ListWallpaperParams) {
     const where: Prisma.WallpaperWhereInput = {
       deletedAt: null,
-      active,
+      active: admin ? active : true,
+      ...(admin ? {} : { status: "READY" as const }),
     };
-
-    sort = "random";
 
     if (search) {
       where.OR = [
@@ -1364,60 +1367,6 @@ export const wallpaperService = {
       where.quality = quality;
     }
 
-    console.log("Sort =", sort);
-
-    // =====================================================
-    // RANDOM SORT
-    // =====================================================
-    if (sort === "random") {
-      const ids = await prisma.wallpaper.findMany({
-        where,
-        select: {
-          id: true,
-        },
-      });
-
-      // Fisher-Yates Shuffle
-      for (let i = ids.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [ids[i], ids[j]] = [ids[j], ids[i]];
-      }
-
-      const selectedIds = ids
-        .slice(offset, offset + limit)
-        .map(item => item.id);
-
-      const items = await prisma.wallpaper.findMany({
-        where: {
-          id: {
-            in: selectedIds,
-          },
-        },
-        include: wallpaperInclude,
-      });
-
-      // Preserve shuffled order
-      const itemMap = new Map(items.map(item => [item.id, item]));
-
-      const orderedItems = selectedIds
-        .map(id => itemMap.get(id))
-        .filter(
-          (
-            item
-          ): item is Prisma.WallpaperGetPayload<{
-            include: typeof wallpaperInclude;
-          }> => item !== undefined
-        );
-
-      return {
-        items: orderedItems.map(mapWallpaper),
-        total: ids.length,
-      };
-    }
-
-    // =====================================================
-    // NORMAL SORTS
-    // =====================================================
     const orderBy: Prisma.WallpaperOrderByWithRelationInput[] =
       sort === "popular"
         ? [
@@ -1474,7 +1423,7 @@ export const wallpaperService = {
       prisma.wallpaper.findMany({
         where,
         include: wallpaperInclude,
-        orderBy,
+        orderBy: [...orderBy, { id: "asc" }],
         skip: offset,
         take: limit,
       }),
@@ -1629,11 +1578,11 @@ export const wallpaperService = {
       _count: {
         wallpaperId: true,
       },
+      orderBy: [{ _count: { wallpaperId: "desc" } }, { wallpaperId: "asc" }],
+      take: safeLimit,
     });
 
-    const topDownloadGroups = downloadGroups
-      .sort((a, b) => b._count.wallpaperId - a._count.wallpaperId)
-      .slice(0, safeLimit);
+    const topDownloadGroups = downloadGroups;
 
     if (!topDownloadGroups.length) {
       return [];
@@ -1651,6 +1600,7 @@ export const wallpaperService = {
         id: {
           in: topDownloadGroups.map((item) => item.wallpaperId),
         },
+        ...wallpaperWhere,
       },
 
       include: wallpaperInclude,
@@ -1720,7 +1670,7 @@ export const wallpaperService = {
       },
     });
 
-    if (!category) {
+    if (!category || !category.active) {
       throw ApiError.notFound("Category not found.");
     }
 
@@ -2149,7 +2099,7 @@ export const wallpaperService = {
       },
     });
 
-    if (!wallpaper) {
+    if (!wallpaper || !wallpaper.active || wallpaper.deletedAt || wallpaper.status !== "READY") {
       throw ApiError.notFound("Wallpaper not found.");
     }
 
@@ -2233,7 +2183,7 @@ export const wallpaperService = {
   async incrementViews(id: string) {
     await prisma.wallpaper.update({
       where: {
-        id,
+        id, active: true, deletedAt: null, status: "READY",
       },
 
       data: {

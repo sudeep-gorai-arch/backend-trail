@@ -1,3 +1,4 @@
+import multer from 'multer';
 import { Request, Response, NextFunction } from 'express';
 import { Prisma } from '@prisma/client';
 import { z, ZodError } from 'zod';
@@ -12,6 +13,9 @@ export const errorHandler = (
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   _next: NextFunction,
 ) => {
+  if (err instanceof multer.MulterError) {
+    return res.status(413).json({ success: false, message: "Upload exceeds file, size, or field limits." });
+  }
   if (err instanceof ApiError) {
     return res.status(err.statusCode).json({
       success: false,
@@ -41,7 +45,7 @@ export const errorHandler = (
     }
   }
 
-  console.error('Unhandled error:', err);
+  console.error('Unhandled error:', err instanceof Error ? err.name : 'UnknownError');
   return res.status(500).json({
     success: false,
     message: 'Internal Server Error',

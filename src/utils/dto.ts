@@ -35,45 +35,6 @@ const getVariantByType = (w: AnyObj, types: string[]) => {
   );
 };
 
-const getImageVariant = (w: AnyObj) => {
-  if (!Array.isArray(w.wallpaperVariants)) return null;
-
-  return (
-    getVariantByType(w, ["ORIGINAL"]) ||
-    getVariantByType(w, ["DISPLAY"]) ||
-    getVariantByType(w, ["THUMBNAIL"]) ||
-    w.wallpaperVariants.find((v: AnyObj) => v.quality === "4K") ||
-    w.wallpaperVariants[0] ||
-    null
-  );
-};
-
-const getVideoVariant = (w: AnyObj) => {
-  if (!Array.isArray(w.wallpaperVariants)) return null;
-
-  return (
-    getVariantByType(w, ["VIDEO"]) ||
-    getVariantByType(w, ["ORIGINAL"]) ||
-    w.wallpaperVariants.find((v: AnyObj) =>
-      ["MP4", "WEBM", "MOV", "M4V"].includes(
-        String(v.format || "").toUpperCase()
-      )
-    ) ||
-    null
-  );
-};
-
-const getVideoPreviewVariant = (w: AnyObj) => {
-  if (!Array.isArray(w.wallpaperVariants)) return null;
-
-  return (
-    getVariantByType(w, ["VIDEO_PREVIEW"]) ||
-    getVariantByType(w, ["VIDEO_THUMBNAIL"]) ||
-    getVariantByType(w, ["THUMBNAIL"]) ||
-    null
-  );
-};
-
 const normalizeMediaType = (w: AnyObj, rawVideoUrl?: string | null) => {
   const mediaType = String(
     w.mediaType || w.media_type || (rawVideoUrl ? "VIDEO" : "IMAGE")
@@ -110,120 +71,33 @@ export const toWallpaperDTO = (
   w: WallpaperRow,
   options: WallpaperDTOOptions = {},
 ) => {
-  const imageVariant = getImageVariant(w);
-  const videoVariant = getVideoVariant(w);
-  const videoPreviewVariant = getVideoPreviewVariant(w);
-
-  const rawVideoUrl = firstValue(
-    w.videoUrl,
-    w.video_url,
-    w.videoPath,
-    w.video_path,
-    videoVariant?.videoUrl,
-    videoVariant?.video_url,
-    videoVariant?.url,
-    videoVariant?.path
-  );
-
-  const mediaType = normalizeMediaType(w, rawVideoUrl);
+  const imageVariant = getVariantByType(w, ["DISPLAY", "THUMBNAIL"]);
+  const mediaType = normalizeMediaType(w, w.videoPath);
   const isVideo = mediaType === "VIDEO";
-
-  const rawVideoPreviewUrl = firstValue(
-    w.videoPreviewUrl,
-    w.video_preview_url,
-    w.videoPreviewPath,
-    w.video_preview_path,
-    w.videoThumbnailUrl,
-    w.video_thumbnail_url,
-    w.videoThumbnailPath,
-    w.video_thumbnail_path,
-    videoPreviewVariant?.videoPreviewUrl,
-    videoPreviewVariant?.video_preview_url,
-    videoPreviewVariant?.videoThumbnailUrl,
-    videoPreviewVariant?.video_thumbnail_url,
-    videoPreviewVariant?.thumbnailUrl,
-    videoPreviewVariant?.thumbnail_url,
-    videoPreviewVariant?.url,
-    videoPreviewVariant?.path
-  );
-
-  const rawImageUrl = firstValue(
-    w.imageUrl,
-    w.image_url,
-    w.url,
-    w.displayUrl,
-    w.display_url,
-    w.displayPath,
-    w.display_path,
-    w.originalUrl,
-    w.original_url,
-    w.originalPath,
-    w.original_path,
-    w.downloadUrl,
-    w.download_url,
-    imageVariant?.imageUrl,
-    imageVariant?.image_url,
-    imageVariant?.url,
-    imageVariant?.displayUrl,
-    imageVariant?.display_url,
-    imageVariant?.displayPath,
-    imageVariant?.display_path,
-    imageVariant?.originalUrl,
-    imageVariant?.original_url,
-    imageVariant?.originalPath,
-    imageVariant?.original_path,
-    imageVariant?.path
-  );
-
-  const rawThumbnailUrl = firstValue(
-    w.thumbnailUrl,
-    w.thumbnail_url,
-    w.thumbnailPath,
-    w.thumbnail_path,
-    w.thumbUrl,
-    w.thumb_url,
-    w.previewUrl,
-    w.preview_url,
-    w.displayUrl,
-    w.display_url,
-    w.displayPath,
-    w.display_path,
-    w.videoThumbnailUrl,
-    w.video_thumbnail_url,
-    w.videoThumbnailPath,
-    w.video_thumbnail_path,
-    rawVideoPreviewUrl,
-    imageVariant?.thumbnailUrl,
-    imageVariant?.thumbnail_url,
-    imageVariant?.thumbnailPath,
-    imageVariant?.thumbnail_path,
-    imageVariant?.previewUrl,
-    imageVariant?.preview_url,
-    imageVariant?.displayUrl,
-    imageVariant?.display_url,
-    imageVariant?.displayPath,
-    imageVariant?.display_path,
-    rawImageUrl
-  );
-
-  const imageUrl = makeUrl(req, rawImageUrl || rawThumbnailUrl);
-  const videoUrl = makeUrl(req, rawVideoUrl);
-  const videoPreviewUrl = makeUrl(req, rawVideoPreviewUrl);
-  const thumbnailUrl = makeUrl(
-    req,
-    rawThumbnailUrl || rawVideoPreviewUrl || rawImageUrl
-  );
-
-  const downloadUrl = isVideo
-    ? videoUrl || videoPreviewUrl || imageUrl
-    : imageUrl || thumbnailUrl;
-
   const isPremium = Boolean(w.isPremium ?? w.is_premium ?? false);
   const premiumLocked = isPremium && !options.canAccessPremium;
-  const accessibleImageUrl = premiumLocked ? thumbnailUrl : imageUrl;
-  const accessibleVideoUrl = premiumLocked ? null : videoUrl;
-  const accessibleVideoPreviewUrl = premiumLocked ? null : videoPreviewUrl;
-  const accessibleDownloadUrl = premiumLocked ? null : downloadUrl;
+
+  // Only purpose-built previews are public. Never infer a preview from an
+  // original/video or fall back to a private storage reference.
+  const originals = new Set([w.originalPath, w.original_path, w.originalUrl, w.original_url,
+    w.videoPath, w.video_path, w.videoUrl, w.video_url, w.downloadUrl, w.download_url,
+    getVariantByType(w, ["ORIGINAL"])?.url, getVariantByType(w, ["VIDEO"])?.url].filter(Boolean));
+  const safePreview = (...values: Array<string | null | undefined>) => {
+    const value = values.find(v => typeof v === 'string' && v.trim() &&
+      /^https?:\/\//i.test(v) && !originals.has(v));
+    return makeUrl(req, value);
+  };
+  const thumbnailUrl = safePreview(w.thumbnailPath, w.thumbnail_path, w.thumbnailUrl, w.thumbnail_url,
+    w.videoThumbnailPath, w.video_thumbnail_path, getVariantByType(w, ["THUMBNAIL", "VIDEO_THUMBNAIL"])?.url);
+  const displayUrl = safePreview(w.displayPath, w.display_path, w.displayUrl, w.display_url,
+    getVariantByType(w, ["DISPLAY"])?.url);
+  const accessibleImageUrl = premiumLocked ? thumbnailUrl : displayUrl || thumbnailUrl;
+  const accessibleVideoPreviewUrl = premiumLocked ? null : safePreview(w.videoPreviewPath,
+    w.video_preview_path, w.videoPreviewUrl, w.video_preview_url,
+    getVariantByType(w, ["VIDEO_PREVIEW"])?.url) || thumbnailUrl;
+  // Full bytes must be requested through downloads/commit, not catalog APIs.
+  const accessibleVideoUrl = null;
+  const accessibleDownloadUrl = null;
 
   const downloadsThisWeek =
     w.downloadsThisWeek ??
@@ -283,6 +157,8 @@ export const toWallpaperDTO = (
     premiumLocked,
 
     isFeatured: Boolean(w.isFeatured ?? w.is_featured ?? false),
+    active: Boolean(w.active),
+    status: w.status,
 
     likes:
       w.likes ??

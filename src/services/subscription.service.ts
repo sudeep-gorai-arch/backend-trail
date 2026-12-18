@@ -70,17 +70,16 @@ const extractRazorpaySubscriptionId = (
   subscription?: any,
   payment?: any,
 ): string | null => {
+  if (subscription?.platform === SubscriptionPlatform.GOOGLE || payment?.platform === SubscriptionPlatform.GOOGLE) return null;
   const paymentNotes = toRecord(payment?.notes);
 
   const value =
     subscription?.razorpaySubscriptionId ??
     subscription?.razorpay_subscription_id ??
     subscription?.subscriptionId ??
-    subscription?.purchaseToken ??
     paymentNotes?.razorpaySubscriptionId ??
     paymentNotes?.razorpay_subscription_id ??
     paymentNotes?.subscriptionId ??
-    paymentNotes?.purchaseToken ??
     paymentNotes?.razorpaySubscription?.id ??
     null;
 
@@ -269,6 +268,13 @@ export const subscriptionService = {
       throw ApiError.badRequest('Payment plan or platform mismatch.');
     }
 
+    if (!verifyRazorpaySignature(input.razorpay_order_id, input.razorpay_payment_id, input.razorpay_signature)) {
+      throw ApiError.badRequest('Invalid payment signature.');
+    }
+    if (paymentRecord.status !== PaymentStatus.PENDING && paymentRecord.status !== PaymentStatus.PAID) {
+      throw ApiError.conflict('Payment is not eligible for activation.');
+    }
+
     // Repeated verification of an already-paid order must never create
     // a second entitlement or accept a different payment for that order.
     if (paymentRecord.status === PaymentStatus.PAID) {
@@ -302,16 +308,6 @@ export const subscriptionService = {
       throw ApiError.badRequest('Payment plan mismatch.');
     }
 
-    const verified = verifyRazorpaySignature(
-      input.razorpay_order_id,
-      input.razorpay_payment_id,
-      input.razorpay_signature,
-    );
-
-    if (!verified) {
-      throw ApiError.badRequest('Invalid payment signature.');
-    }
-
     const razorpayPayment = await razorpay.payments.fetch(
       input.razorpay_payment_id,
     );
@@ -335,36 +331,28 @@ export const subscriptionService = {
       throw ApiError.badRequest('Order verification failed.');
     }
 
-    const now = new Date();
-
-    const user = await prisma.user.findUnique({
-      where: {
-        id: userId,
-      },
-      select: {
-        premiumUntil: true,
-      },
-    });
-
-    if (!user) {
-      throw ApiError.notFound('User not found.');
-    }
-
-    const renewalBaseDate =
-      user.premiumUntil && user.premiumUntil > now ? user.premiumUntil : now;
-
-    const startDate = now;
-    const endDate = getEndDate(paidPlan, renewalBaseDate);
-
-    return prisma.$transaction(async tx => {
+    const result = await prisma.$transaction(async tx => {
+      // Serialize entitlement updates across both providers on the same user.
+      await tx.$queryRaw`SELECT id FROM "users" WHERE id = ${userId}::uuid FOR UPDATE`;
+      const current = await tx.payment.findUnique({ where: { orderId: input.razorpay_order_id } });
+      if (!current || current.userId !== userId || current.platform !== SubscriptionPlatform.RAZORPAY)
+        throw ApiError.conflict('Payment ownership changed.');
+      if (current.status === PaymentStatus.PAID) {
+        if (current.paymentId !== input.razorpay_payment_id) throw ApiError.conflict('Payment already processed.');
+        return false;
+      }
+      if (current.status !== PaymentStatus.PENDING) throw ApiError.conflict('Payment no longer pending.');
+      const now = new Date();
+      const existing = await tx.subscription.findFirst({
+        where: { userId, platform: SubscriptionPlatform.RAZORPAY, active: true, status: PaymentStatus.PAID, endDate: { gt: now } },
+        orderBy: { endDate: 'desc' },
+      });
+      const renewalBaseDate = existing?.endDate ?? now;
+      const startDate = now;
+      const endDate = existing?.plan === 'LIFETIME' ? existing.endDate : getEndDate(paidPlan, renewalBaseDate);
       await tx.subscription.updateMany({
-        where: {
-          userId,
-          active: true,
-        },
-        data: {
-          active: false,
-        },
+        where: { userId, platform: SubscriptionPlatform.RAZORPAY, active: true, ...(existing?.plan === 'LIFETIME' ? { plan: { not: 'LIFETIME' } } : {}) },
+        data: { active: false },
       });
 
       const subscription = await tx.subscription.create({
@@ -380,11 +368,11 @@ export const subscriptionService = {
           status: PaymentStatus.PAID,
           startDate,
           endDate,
-          active: true,
+          active: existing?.plan !== "LIFETIME",
         },
       });
 
-      const payment = await tx.payment.update({
+      await tx.payment.update({
         where: {
           orderId: input.razorpay_order_id,
         },
@@ -404,25 +392,18 @@ export const subscriptionService = {
         },
       });
 
-      await tx.user.update({
-        where: {
-          id: userId,
-        },
-        data: {
-          isPremium: true,
-          premiumUntil: endDate,
-        },
+      const strongest = await tx.subscription.findFirst({
+        where: { userId, active: true, status: PaymentStatus.PAID, endDate: { gt: now } },
+        orderBy: { endDate: 'desc' },
       });
-
-      return {
-        isPremium: true,
-        premiumUntil: endDate,
-        currentPlan: paidPlan,
-        subscription: mapSubscription(subscription, payment),
-        activeSubscription: mapSubscription(subscription, payment),
-        latestPayment: mapPayment(payment),
-      };
+      await tx.user.update({
+        where: { id: userId },
+        data: { isPremium: Boolean(strongest), premiumUntil: strongest?.endDate ?? null },
+      });
+      return true;
     });
+    void result;
+    return subscriptionService.status(userId);
   },
 
   async cancel(
@@ -563,37 +544,16 @@ export const subscriptionService = {
 
     const latestSubscription = user.subscriptions[0] ?? null;
 
-    const activeSubscription =
-      user.subscriptions.find(
-        subscription =>
-          subscription.active &&
-          subscription.status === PaymentStatus.PAID &&
-          subscription.endDate > now,
-      ) ?? null;
-
-    const activePayment =
-      activeSubscription
-        ? user.payments.find(
-            payment => payment.subscriptionId === activeSubscription.id,
-          ) ?? null
-        : null;
-
+    const activeSubscription = await prisma.subscription.findFirst({
+      where: { userId, active: true, status: PaymentStatus.PAID, endDate: { gt: now } },
+      orderBy: { endDate: 'desc' },
+    });
+    const activePayment = activeSubscription ? await prisma.payment.findFirst({
+      where: { userId, subscriptionId: activeSubscription.id }, orderBy: { createdAt: 'desc' },
+    }) : null;
     const latestPayment = user.payments[0] ?? null;
-
     const premiumUntil = activeSubscription?.endDate ?? user.premiumUntil;
-
-    const isPremium = Boolean(
-      activeSubscription ||
-        (user.isPremium && premiumUntil && premiumUntil > now),
-    );
-
-    if (user.isPremium !== isPremium ||
-        (user.premiumUntil?.getTime() ?? null) !== (premiumUntil?.getTime() ?? null)) {
-      await prisma.user.update({
-        where: { id: userId },
-        data: { isPremium, premiumUntil },
-      });
-    }
+    const isPremium = Boolean(activeSubscription || (user.isPremium && premiumUntil && premiumUntil > now));
 
     const currentPlan: SubscriptionPlanCode = activeSubscription?.plan ?? 'FREE';
 

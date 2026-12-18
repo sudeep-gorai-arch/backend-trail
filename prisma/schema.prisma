@@ -590,3 +590,12 @@ model Guest {
   @@index([deviceHash])
   @@map("guests")
 }
+
+// HMAC of date and normalized request network; no raw network address is stored.
+model GuestNetworkQuota {
+  key       String   @id
+  count     Int      @default(0)
+  expiresAt DateTime
+  @@index([expiresAt])
+  @@map("guest_network_quotas")
+}

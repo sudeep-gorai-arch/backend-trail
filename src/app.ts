@@ -9,11 +9,12 @@ import helmet from 'helmet';
 import morgan from 'morgan';
 import compression from 'compression';
 
-import path from 'path';
+
 
 import { env } from './config/env';
 
 import routes from './routes';
+import { razorpayWebhook } from './routes/razorpayWebhook';
 
 import { notFound } from './middlewares/notFound.middleware';
 
@@ -46,12 +47,12 @@ app.use(
   cors({
     origin:
       env.CORS_ORIGIN === '*'
-        ? true
+        ? "*"
         : env.CORS_ORIGIN
           .split(',')
           .map((o) => o.trim()),
 
-    credentials: true,
+    credentials: false,
   })
 );
 
@@ -60,7 +61,8 @@ app.use(
 app.use(compression());
 
 
-app.use(express.json());
+app.post('/api/subscriptions/razorpay/webhook', express.raw({ type: 'application/json', limit: '64kb' }), razorpayWebhook);
+app.use(express.json({ limit: '256kb' }));
 
 
 app.use(
@@ -79,7 +81,8 @@ if (env.NODE_ENV !== 'test') {
     morgan(
       env.NODE_ENV === 'development'
         ? 'dev'
-        : 'combined'
+        : 'combined',
+      { skip: req => req.path.startsWith('/api/media/') }
     )
   );
 
@@ -95,32 +98,6 @@ if (env.NODE_ENV !== 'test') {
 // STATIC FILES
 // http://localhost:5000/uploads/file.jpg
 // ===============================
-
-
-app.use(
-
-  "/uploads",
-
-  express.static(
-
-    path.join(
-      process.cwd(),
-      "uploads"
-    )
-
-  )
-
-);
-
-
-app.use(
-  "/storage",
-  express.static(path.join(process.cwd(), "storage"))
-);
-
-
-
-
 
 
 // ===============================

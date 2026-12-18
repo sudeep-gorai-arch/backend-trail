@@ -1,33 +1,23 @@
-# FlexiWalls premium media and quota hardening — rollout plan
+# FlexiWalls security rollout — NOT DEPLOYED
 
-**Status: NOT DEPLOYED.** The API-abuse PR intentionally preserves download compatibility while this migration is implemented and tested separately.
+The security branch separates preview URLs from original and video objects. It must be deployed together with the corresponding mobile and web branches. Do not merge or deploy until isolated tests and the migration are complete.
 
-## Why a coordinated migration is required
+## Configuration and migration
 
-- R2 originals/videos were uploaded using objects accessible through `R2_PUBLIC_URL`. Suppressing these URLs in JSON alone cannot revoke already-public links.
-- The Android download workflow calls `/downloads/preflight`, downloads the bytes, then calls `/downloads/commit`. A modified client can download without committing and therefore avoid the daily counter.
-- Changes must preserve legitimate device-gallery saves, guest usage, idempotent retry, and download limits without introducing double-counting.
+1. Back up PostgreSQL and inventory all public R2 original/video keys, variants, local legacy files, and CDN caches. Set up a separate **private** R2 bucket, without public.dev/custom-domain public access. Grant the service credentials access only to the two required buckets. Set `R2_PRIVATE_BUCKET_NAME`, `PUBLIC_API_ORIGIN` (HTTPS actual API origin), and restrict `CORS_ORIGIN` to the actual web domains. Set `GUEST_NETWORK_DAILY_LIMIT` (default 25 per network/day; tune shared-network fairness).
+2. Run the new Prisma migration on staging, then use `npx tsx scripts/migrate-private-media.ts` for a dry run against the staging database. Inspect manual migration warnings (including any local legacy file or foreign URL). Pause catalog writes and run the same command with `--apply` only after reviewing the inventory. It copies to fresh private keys, checks byte length with HEAD, and updates original/video and matching variant references atomically per row. It does NOT delete old public objects. Save the copy log securely; verify migrated objects via authorized downloads, backup checks and sample hashes. Resolve orphaned/failed copies and ensure no public preview/category reference aliases an old original.
+3. After verifying all catalog references and client compatibility, revoke/delete the superseded public originals/videos and purge CDN caches. Only delete keys from a reviewed manifest; do not delete independent previews. Previously cached/downloaded copies on devices cannot be recalled. External copies are out of scope. Verify old links are no longer accessible unauthenticated. Never use the migration script against production without explicit rollout approval.
+4. The protected API issues 15-minute bearer media URLs after serializable quota commit, rechecks publication and entitlement at retrieval, and limits retries to 24 hours. Signed URLs may be shared during their lifetime; no permanent URL is returned. A failed transfer reserves quota, but the same request can retry for 24h without an additional charge. Public catalog videos show posters; applying a live wallpaper now requires an authorized download (uses a free quota slot). Old clients need compatibility testing.
+5. The server signs guest credentials; both clients enroll before preflight/commit. The IP-derived daily HMAC counter bounds rotating IDs on one network, without storing raw network addresses; it does not prove device identity or stop distributed abuse. Set `REQUIRE_GUEST_CREDENTIAL=true` after testing compatible clients. Use shared edge/distributed throttles and privacy-reviewed platform attestation for higher confidence.
+6. Configure Razorpay signed `payment.captured` events at `/api/subscriptions/razorpay/webhook` with the matching webhook secret. Enable `ENABLE_PLAY_RECONCILIATION=true` only after Google provider sandbox testing; periodic reconciliation processes 20 active purchases per 5 minutes per process. Configure a single worker/RTDN for scale. Refund/chargeback handling, account-deletion billing retention, and permanent purchase-not-found reconciliation still require policy/design plus provider verification.
+7. Web sessions now use a same-origin proxy with an HttpOnly secure cookie in production. Set `BACKEND_API_URL` and `NEXT_PUBLIC_API_URL` to the same API, and verify the proxy's perceived origin is the real website origin. Legacy web sessions must sign in again; Android sessions are upgraded to hashed storage on successful use. Large multipart uploads obtain two-minute path-scoped admin grants and upload directly; verify the actual backend CORS origins. Test all admin upload flows, split batches to <=8 files / 120 MiB total, and verify EAS release signing.
+8. Review existing unexpired local sessions without reauthentication, database backup retention, signed media log redaction (including ingress/CDN), and rotate secrets if exposure is found. The existing single-active-session policy is preserved.
 
-## Proposed secure architecture
+## Release gates
 
-1. Store Premium originals and Premium videos in a **private** R2 bucket or private key namespace; keep appropriately downsized previews/thumbnails public if the product needs browsing previews.
-2. Add a server-side `POST /downloads/reserve` request accepting `wallpaperId`, stable owner identity, and idempotent `clientRequestId`. In one serializable transaction, validate entitlement, allocate daily quota, and persist a short-lived reservation. Use uniqueness per request ID and owner to stop double-counts. A second request with the same ID returns the same reservation.
-3. Issue a very short-lived signed GET URL only for private full-resolution content, bound to the reserved wallpaper and authorized request. Never sign arbitrary object keys supplied by clients.
-4. Have Android request device media permission before reserve; on successful save, call `/downloads/confirm`. On failure, call `/downloads/release` or allow the server to expire/release unused reservations. Handle connection loss with persisted local request ID and reconciliation. Ensure release/confirm are idempotent.
-5. Audit legacy routes; retire public full-resolution URLs from DTOs and deny legacy unauthenticated full-resolution downloads once the **new** internal-testing APK is installed.
-6. For every already-published Premium object, migrate the bytes to private R2 storage, update DB paths transactionally, then disable public access to the old object. Verify the old public URL is no longer reachable even if a user has saved it.
-7. Load-test concurrent reservation calls (same and different request IDs), expiry/midnight transitions, guest/account switching, retries after offline saves, and simultaneous Premium expiry.
-
-## Do not deploy before these acceptance tests pass
-
-- Existing Free, Guest and Pro wallpaper browsing and previews remain functional.
-- Guest/Free daily quota blocks the next download even when the client intentionally skips confirmation.
-- Restored purchases access Premium only while Google Play confirms entitlement.
-- No full-resolution Premium object is directly accessible through a known public R2 URL.
-- Download interrupted after reservation does not permanently steal a quota slot.
-- Parallel reservations cannot overspend the daily quota, and retries cannot double-charge it.
-- All existing Play Internal Testing devices use a client compatible with the new access API.
-
-## Security note
-
-An IP-only throttle or a validated UUID alone cannot prevent guest quota reset by rotating identities. Stronger guest/device-abuse defenses should be added after privacy and policy review, without collecting unnecessary user identifiers.
+- Real PostgreSQL concurrent commits, day rollover, revocation, account switching and unique payment races.
+- Private R2 original/video retrieval (including video byte ranges), missing preview, legacy link revocation, cache purge, guest and premium limits.
+- Android device: photo/video save and crop/apply; permission denial; lost network; wrong-account 401 and retry; release AAB signature.
+- Browser: guest, signed-in, admin and nonadmin routes, same-origin mutation/CSRF rejection, secure cookie, multipart, payment redirect/checkout recovery.
+- Razorpay signed capture replay and interrupted checkout; Play subscription renewal, refund and lifetime revocation in provider sandbox.
+- Dependency advisories, shared rate limit monitoring and load testing on staging; upload memory benchmarking. No production payment, storage or database changes were made by this branch preparation.

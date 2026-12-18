@@ -8,7 +8,7 @@ const getWallpaper = async (wallpaperId: string) => {
         },
     });
 
-    if (!wallpaper) {
+    if (!wallpaper || !wallpaper.active || wallpaper.deletedAt || wallpaper.status !== "READY") {
         throw ApiError.notFound("Wallpaper not found.");
     }
 
