@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { addLegacyMotion, readLegacyMotion, sendLegacyMotion } from "../utils/legacyMotionPreview";
 
 import { WallpaperQuality } from "@prisma/client";
 
@@ -292,25 +293,28 @@ export const wallpaperController = {
     const wallpaper = await wallpaperService.getById(req.params.id);
 
     assertPremiumWallpaperAccess(wallpaper, req.user?.role?.name === "ADMIN");
-    response.success(
-      res,
-      toWallpaperDTO(req, wallpaper, { canAccessPremium })
-    );
+    res.set("Cache-Control", "private, no-store");
+    response.success(res, await addLegacyMotion(wallpaper, toWallpaperDTO(req, wallpaper, { canAccessPremium })));
   },
 
   // ======================================================
   // GET BY SLUG
   // ======================================================
 
+  async legacyMotionPreview(req: Request, res: Response) {
+    const wallpaper = await wallpaperService.getById(req.params.id);
+    const bytes = await readLegacyMotion(wallpaper);
+    if (!bytes) throw ApiError.notFound("Motion preview unavailable.");
+    sendLegacyMotion(res, bytes, req.get("range"));
+  },
+
   async getBySlug(req: Request, res: Response) {
     const canAccessPremium = await getPremiumAccess(req);
     const wallpaper = await wallpaperService.getBySlug(req.params.slug);
 
     assertPremiumWallpaperAccess(wallpaper, req.user?.role?.name === "ADMIN");
-    response.success(
-      res,
-      toWallpaperDTO(req, wallpaper, { canAccessPremium })
-    );
+    res.set("Cache-Control", "private, no-store");
+    response.success(res, await addLegacyMotion(wallpaper, toWallpaperDTO(req, wallpaper, { canAccessPremium })));
   },
 
   // ======================================================
