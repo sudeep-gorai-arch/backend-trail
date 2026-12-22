@@ -167,6 +167,14 @@ router.get(
 // /slug/:slug
 // ======================================================
 
+// Full-resolution originals remain on the authorized download path.
+router.get(
+  "/:id/motion-preview.mp4",
+  rateLimit("legacy-motion-preview", { windowMs: 60_000, max: 120 }),
+  validate({ params: wallpaperIdParams }),
+  asyncHandler(wallpaperController.legacyMotionPreview)
+);
+
 router.get(
   "/:id",
   optionalAuthenticate,
